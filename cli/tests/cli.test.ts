@@ -3,7 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import {
+  createHash,
+  createPublicKey,
+  diffieHellman,
+  generateKeyPairSync,
+} from "node:crypto";
+import { WebSocket } from "ws";
 import { parseJsonc } from "../src/utils/jsonc.js";
+import { Aes256Cfb8, BedrockHotReloadServer } from "../src/utils/wsserver.js";
 import { initCommand } from "../src/commands/init.js";
 import { addPackCommand, removePackCommand } from "../src/commands/packOps.js";
 import { buildCommand } from "../src/commands/build.js";
@@ -256,5 +264,102 @@ describe("vein CLI", () => {
     expect(fs.existsSync(path.join(dir, "behavior_pack"))).toBe(false);
     expect(fs.existsSync(path.join(dir, "src"))).toBe(false);
     expect(JSON.parse(fs.readFileSync(path.join(dir, "vein.json"), "utf-8")).type).toBe("rp");
+  });
+
+  it("completes encrypted Bedrock WebSocket handshake (including padded base64 retry) and delivers /reload", async () => {
+    const server = new BedrockHotReloadServer(0);
+    const port = await server.start();
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}`, ["com.microsoft.minecraft.wsencrypt"], {
+          skipUTF8Validation: true,
+        });
+        const clientKeys = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
+        let attempt = 0;
+        let decrypt: Aes256Cfb8 | null = null;
+        let clientEncrypt: Aes256Cfb8 | null = null;
+
+        ws.on("error", reject);
+        ws.on("message", (raw) => {
+          const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+          if (!decrypt) {
+            const msg = JSON.parse(buf.toString("utf8")) as {
+              header: { requestId: string };
+              body: { commandLine: string };
+            };
+            attempt++;
+            if (attempt === 1) {
+              // Simulate client rejecting unpadded salt on first attempt
+              ws.send(
+                JSON.stringify({
+                  header: { requestId: msg.header.requestId, messagePurpose: "commandResponse", version: 1 },
+                  body: { statusCode: -2147483648, statusMessage: "Invalid salt encoding" },
+                })
+              );
+              return;
+            }
+            const match = msg.body.commandLine.match(/"([^"]+)"\s+"([^"]+)"/);
+            expect(match).not.toBeNull();
+            const serverPubDer = Buffer.from(match![1], "base64");
+            const salt = Buffer.from(match![2], "base64");
+            const serverPubKey = createPublicKey({
+              key: serverPubDer,
+              format: "der",
+              type: "spki",
+            });
+            const shared = diffieHellman({
+              privateKey: clientKeys.privateKey,
+              publicKey: serverPubKey,
+            });
+            const trimmedShared = shared.subarray(shared.findIndex((b) => b !== 0));
+            const aesKey = createHash("sha256")
+              .update(Buffer.concat([salt, trimmedShared]))
+              .digest();
+            decrypt = new Aes256Cfb8(aesKey, aesKey.subarray(0, 16));
+            clientEncrypt = new Aes256Cfb8(aesKey, aesKey.subarray(0, 16));
+
+            const clientPubBase64 = clientKeys.publicKey
+              .export({ type: "spki", format: "der" })
+              .toString("base64");
+            ws.send(
+              JSON.stringify({
+                header: { requestId: msg.header.requestId, messagePurpose: "commandResponse", version: 1 },
+                body: { statusCode: 0, publicKey: clientPubBase64 },
+              })
+            );
+            setTimeout(() => server.reload(), 20);
+            return;
+          }
+
+          const plain = decrypt.decrypt(buf).toString("utf8");
+          const cmd = JSON.parse(plain) as {
+            header: { requestId: string };
+            body: { commandLine: string };
+          };
+          expect(cmd.body.commandLine).toBe("/reload");
+
+          // Verify server also accepts encrypted Text frames sent back from Minecraft
+          const ack = Buffer.from(
+            JSON.stringify({
+              header: {
+                requestId: cmd.header.requestId,
+                messagePurpose: "commandResponse",
+                version: 1,
+              },
+              body: { statusCode: 0, statusMessage: "Scripts reloaded" },
+            })
+          );
+          ws.send(clientEncrypt!.encrypt(ack), { binary: false });
+
+          setTimeout(() => {
+            ws.close();
+            resolve();
+          }, 20);
+        });
+      });
+    } finally {
+      await server.stop();
+    }
   });
 });

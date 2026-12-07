@@ -1,10 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { v4 as uuidv4 } from "uuid";
 import {
-  type Cipher,
-  type Decipher,
   createCipheriv,
-  createDecipheriv,
   createHash,
   createPublicKey,
   diffieHellman,
@@ -16,15 +13,55 @@ import { logger } from "./logger.js";
 
 const ENCRYPTED_WS_PROTOCOL = "com.microsoft.minecraft.wsencrypt";
 
+export class Aes256Cfb8 {
+  private readonly key: Buffer;
+  private iv: Buffer;
+
+  constructor(key: Buffer, iv: Buffer) {
+    this.key = Buffer.from(key);
+    this.iv = Buffer.from(iv);
+  }
+
+  private nextKeystreamByte(): number {
+    const cipher = createCipheriv("aes-256-ecb", this.key, null);
+    cipher.setAutoPadding(false);
+    const block = cipher.update(this.iv);
+    return block[0];
+  }
+
+  encrypt(data: Buffer): Buffer {
+    const out = Buffer.allocUnsafe(data.length);
+    for (let i = 0; i < data.length; i++) {
+      const encryptedByte = data[i] ^ this.nextKeystreamByte();
+      out[i] = encryptedByte;
+      this.iv.copy(this.iv, 0, 1, 16);
+      this.iv[15] = encryptedByte;
+    }
+    return out;
+  }
+
+  decrypt(data: Buffer): Buffer {
+    const out = Buffer.allocUnsafe(data.length);
+    for (let i = 0; i < data.length; i++) {
+      const cipherByte = data[i];
+      out[i] = cipherByte ^ this.nextKeystreamByte();
+      this.iv.copy(this.iv, 0, 1, 16);
+      this.iv[15] = cipherByte;
+    }
+    return out;
+  }
+}
+
 interface WebSocketSession {
   encrypted: boolean;
   ready: boolean;
   queuedCommands: string[];
   handshakeRequestId?: string;
+  retriedPaddedBase64?: boolean;
   privateKey?: ReturnType<typeof generateKeyPairSync>["privateKey"];
   salt?: Buffer;
-  encrypt?: Cipher;
-  decrypt?: Decipher;
+  encrypt?: Aes256Cfb8;
+  decrypt?: Aes256Cfb8;
 }
 
 export interface BedrockCommandRequest {
@@ -55,6 +92,7 @@ export class BedrockHotReloadServer {
         const server = new WebSocketServer(
           {
             port: attemptPort,
+            skipUTF8Validation: true,
             handleProtocols: (protocols) => {
               if (protocols.has(ENCRYPTED_WS_PROTOCOL)) {
                 return ENCRYPTED_WS_PROTOCOL;
@@ -63,10 +101,13 @@ export class BedrockHotReloadServer {
             },
           },
           () => {
-            this.port = attemptPort;
+            const addr = server.address();
+            const resolvedPort =
+              addr && typeof addr === "object" ? addr.port : attemptPort;
+            this.port = resolvedPort;
             this.wss = server;
             this.setupHandlers(server);
-            resolve(attemptPort);
+            resolve(resolvedPort);
           }
         );
 
@@ -177,24 +218,30 @@ export class BedrockHotReloadServer {
   ): void {
     const data = Buffer.from(JSON.stringify(payload));
     if (session.encrypted && session.encrypt) {
-      socket.send(session.encrypt.update(data), { binary: false });
+      socket.send(session.encrypt.encrypt(data), { binary: false });
     } else {
       socket.send(data.toString("utf8"));
     }
   }
 
-  private startEncryptionHandshake(socket: WebSocket, session: WebSocketSession): void {
+  private startEncryptionHandshake(
+    socket: WebSocket,
+    session: WebSocketSession,
+    usePadding: boolean = false
+  ): void {
     const keyPair = generateKeyPairSync("ec", { namedCurve: "secp384r1" });
     const salt = randomBytes(16);
     session.privateKey = keyPair.privateKey;
     session.salt = salt;
     session.handshakeRequestId = uuidv4();
 
-    const publicKey = keyPair.publicKey
+    const rawPublicKey = keyPair.publicKey
       .export({ type: "spki", format: "der" })
-      .toString("base64")
-      .replace(/=+$/, "");
-    const saltBase64 = salt.toString("base64").replace(/=+$/, "");
+      .toString("base64");
+    const rawSalt = salt.toString("base64");
+    const publicKey = usePadding ? rawPublicKey : rawPublicKey.replace(/=+$/, "");
+    const saltBase64 = usePadding ? rawSalt : rawSalt.replace(/=+$/, "");
+
     const payload: BedrockCommandRequest = {
       header: {
         requestId: session.handshakeRequestId,
@@ -212,16 +259,43 @@ export class BedrockHotReloadServer {
   private finishEncryptionHandshake(
     socket: WebSocket,
     session: WebSocketSession,
-    response: { body?: { publicKey?: string } }
+    response: {
+      body?: {
+        publicKey?: string;
+        publickey?: string;
+        statusCode?: number;
+        statusMessage?: string;
+      };
+    }
   ): void {
-    if (!session.privateKey || !session.salt || !response.body?.publicKey) {
-      logger.warn("Minecraft WebSocket encryption handshake failed: missing client public key");
+    const clientPub = response.body?.publicKey || response.body?.publickey;
+    if (!session.privateKey || !session.salt || !clientPub) {
+      if (!session.retriedPaddedBase64) {
+        session.retriedPaddedBase64 = true;
+        this.startEncryptionHandshake(socket, session, true);
+        return;
+      }
+
+      const details = [
+        response.body?.statusCode !== undefined ? `statusCode=${response.body.statusCode}` : null,
+        response.body?.statusMessage ? `message="${response.body.statusMessage}"` : null,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      logger.warn(
+        `Minecraft WebSocket encryption handshake failed: missing client public key${
+          details ? ` (${details})` : ""
+        }`
+      );
+      logger.info(
+        "Tip: Run /connect inside a world with Cheats & Operator enabled, or disable 'Require Encrypted Websockets' in Minecraft Settings -> General -> Creator/Profile."
+      );
       return;
     }
 
     try {
       const clientPublicKey = createPublicKey({
-        key: Buffer.from(response.body.publicKey, "base64"),
+        key: Buffer.from(clientPub, "base64"),
         format: "der",
         type: "spki",
       });
@@ -236,8 +310,8 @@ export class BedrockHotReloadServer {
         .update(Buffer.concat([session.salt, sharedSecretWithoutPadding]))
         .digest();
       const iv = key.subarray(0, 16);
-      session.encrypt = createCipheriv("aes-256-cfb8", key, iv);
-      session.decrypt = createDecipheriv("aes-256-cfb8", key, iv);
+      session.encrypt = new Aes256Cfb8(key, iv);
+      session.decrypt = new Aes256Cfb8(key, iv);
       session.ready = true;
 
       const queued = session.queuedCommands.splice(0);
@@ -256,7 +330,7 @@ export class BedrockHotReloadServer {
         ? Buffer.concat(data)
         : Buffer.from(data as ArrayBuffer);
     if (session.encrypted && session.decrypt) {
-      return session.decrypt.update(bytes);
+      return session.decrypt.decrypt(bytes);
     }
     return bytes;
   }
