@@ -39,9 +39,12 @@ export async function buildCommand(
 
   const srcDir = path.join(rootDir, "src");
   const hasSrc = fs.existsSync(srcDir);
+  const hasBp = fs.existsSync(bpManifestPath);
 
-  // Compile TypeScript scripts if src/ exists
-  if (hasSrc) {
+  // Compile TypeScript scripts only when Behavior Pack exists and src/ is present
+  if (hasSrc && !hasBp) {
+    logger.info("No behavior_pack/manifest.json found. Skipping script bundling.");
+  } else if (hasSrc && hasBp) {
     let entryPoint = "";
     if (fs.existsSync(path.join(srcDir, "main.ts"))) {
       entryPoint = path.join(srcDir, "main.ts");

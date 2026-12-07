@@ -79,11 +79,11 @@ export async function packageCommand(
   const rootDir = path.resolve(dirArg || ".");
   const bpDir = path.join(rootDir, "behavior_pack");
   const rpDir = path.join(rootDir, "resource_pack");
-  const hasBp = fs.existsSync(bpDir);
-  const hasRp = fs.existsSync(rpDir);
+  const hasBp = fs.existsSync(path.join(bpDir, "manifest.json"));
+  const hasRp = fs.existsSync(path.join(rpDir, "manifest.json"));
 
   if (!hasBp && !hasRp) {
-    throw new Error(`No behavior_pack or resource_pack found in ${rootDir}.`);
+    throw new Error(`No behavior_pack or resource_pack manifest.json found in ${rootDir}.`);
   }
 
   const includeSourcemaps = options.includeSourcemaps ?? false;

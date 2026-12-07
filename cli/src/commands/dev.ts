@@ -26,11 +26,11 @@ export async function devCommand(
   const rootDir = path.resolve(dirArg || ".");
   const bpDir = path.join(rootDir, "behavior_pack");
   const rpDir = path.join(rootDir, "resource_pack");
-  const hasBp = fs.existsSync(bpDir);
-  let hasRp = fs.existsSync(rpDir);
+  const hasBp = fs.existsSync(path.join(bpDir, "manifest.json"));
+  let hasRp = fs.existsSync(path.join(rpDir, "manifest.json"));
 
   if (!hasBp && !hasRp) {
-    logger.error(`No behavior_pack or resource_pack found in ${rootDir}. Run 'vein init' first.`);
+    logger.error(`No behavior_pack or resource_pack manifest.json found in ${rootDir}. Run 'vein init' first.`);
     process.exit(1);
   }
 
@@ -124,11 +124,11 @@ export async function devCommand(
   // 4. Start file watcher
   const srcDir = path.join(rootDir, "src");
   const watchPaths: string[] = [];
-  if (fs.existsSync(srcDir)) watchPaths.push(srcDir);
+  if (hasBp && fs.existsSync(srcDir)) watchPaths.push(srcDir);
   if (hasBp) watchPaths.push(bpDir);
   if (hasRp) watchPaths.push(rpDir);
   const pkgJsonPath = path.join(rootDir, "package.json");
-  if (fs.existsSync(pkgJsonPath)) watchPaths.push(pkgJsonPath);
+  if (hasBp && fs.existsSync(pkgJsonPath)) watchPaths.push(pkgJsonPath);
 
   logger.info(
     `Watching: ${watchPaths.map((p) => path.relative(rootDir, p)).join(", ")}`
@@ -215,7 +215,7 @@ export async function devCommand(
         }
       }
 
-      if (isSrcChange || triggerPath.endsWith("package.json")) {
+      if (hasBp && (isSrcChange || triggerPath.endsWith("package.json"))) {
         const buildOk = await buildCommand(rootDir);
         if (buildOk) {
           await triggerMinecraftReload();

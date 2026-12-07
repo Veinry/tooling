@@ -84,13 +84,15 @@ export function validateProject(
 
   const bpDir = path.join(rootDir, "behavior_pack");
   const rpDir = path.join(rootDir, "resource_pack");
-  const hasBp = fs.existsSync(bpDir);
-  const hasRp = fs.existsSync(rpDir);
+  const bpManifestPath = path.join(bpDir, "manifest.json");
+  const rpManifestPath = path.join(rpDir, "manifest.json");
+  const hasBp = fs.existsSync(bpManifestPath);
+  const hasRp = fs.existsSync(rpManifestPath);
 
   if (!hasBp && !hasRp) {
     return {
       valid: false,
-      errors: [`No behavior_pack or resource_pack found in ${rootDir}`],
+      errors: [`No behavior_pack or resource_pack manifest.json found in ${rootDir}`],
       warnings,
       jsonFilesChecked: 0,
     };
@@ -100,23 +102,25 @@ export function validateProject(
   let rpManifest: BedrockManifest | undefined;
 
   if (hasBp) {
-    const bpManifestPath = path.join(bpDir, "manifest.json");
     const bpRes = validateManifest(bpManifestPath, {
       checkScriptEntry: opts.checkScriptEntry,
     });
     errors.push(...bpRes.errors);
     warnings.push(...bpRes.warnings);
     bpManifest = bpRes.manifest;
+  } else if (fs.existsSync(bpDir)) {
+    warnings.push("Found behavior_pack/ directory without manifest.json; skipping it.");
   }
 
   if (hasRp) {
-    const rpManifestPath = path.join(rpDir, "manifest.json");
     const rpRes = validateManifest(rpManifestPath, {
       checkScriptEntry: opts.checkScriptEntry,
     });
     errors.push(...rpRes.errors);
     warnings.push(...rpRes.warnings);
     rpManifest = rpRes.manifest;
+  } else if (fs.existsSync(rpDir)) {
+    warnings.push("Found resource_pack/ directory without manifest.json; skipping it.");
   }
 
   // Cross-pack checks
@@ -144,9 +148,11 @@ export function validateProject(
     }
   }
 
-  // Validate all JSON / JSONC files inside behavior_pack and resource_pack
-  for (const packDir of [bpDir, rpDir]) {
-    if (!fs.existsSync(packDir)) continue;
+  // Validate all JSON / JSONC files inside active behavior_pack and resource_pack
+  const activePackDirs = [hasBp ? bpDir : null, hasRp ? rpDir : null].filter(
+    (d): d is string => Boolean(d)
+  );
+  for (const packDir of activePackDirs) {
     for (const filePath of collectFilesRecursive(packDir)) {
       const lower = filePath.toLowerCase();
       if (!lower.endsWith(".json") && !lower.endsWith(".jsonc")) continue;

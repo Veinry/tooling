@@ -266,6 +266,25 @@ describe("vein CLI", () => {
     expect(JSON.parse(fs.readFileSync(path.join(dir, "vein.json"), "utf-8")).type).toBe("rp");
   });
 
+  it("packages RP-only projects cleanly even when src/ exists without behavior_pack/manifest.json", async () => {
+    const dir = makeTempDir("rp-with-src");
+    await initCommand(dir, { name: "HudPack", type: "addon", lang: "ts" });
+    // Remove BP without --purge-scripts (leaves src/ on disk)
+    await removePackCommand("bp", dir);
+    expect(fs.existsSync(path.join(dir, "behavior_pack"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "src", "main.ts"))).toBe(true);
+
+    // Build and package must NOT recreate behavior_pack/scripts/main.js
+    const built = await buildCommand(dir);
+    expect(built).toBe(true);
+    expect(fs.existsSync(path.join(dir, "behavior_pack"))).toBe(false);
+
+    const packaged = await packageCommand(dir, { name: "hud" });
+    expect(packaged.length).toBe(1);
+    expect(fs.existsSync(path.join(dir, "dist", "hud_RP.mcpack"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "dist", "hud.mcaddon"))).toBe(false);
+  });
+
   it("completes encrypted Bedrock WebSocket handshake (including padded base64 retry) and delivers /reload", async () => {
     const server = new BedrockHotReloadServer(0);
     const port = await server.start();
