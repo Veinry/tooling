@@ -1,0 +1,67 @@
+{
+  "name": "@veinry/cli",
+  "version": "0.0.1-dev",
+  "description": "CLI tool for Minecraft: Bedrock Edition resource and behavior pack development",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Veinry/tooling.git",
+    "directory": "cli"
+  },
+  "homepage": "https://github.com/Veinry/tooling/tree/main/cli#readme",
+  "bugs": {
+    "url": "https://github.com/Veinry/tooling/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "vein": "./dist/index.js"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "minecraft",
+    "bedrock",
+    "addon",
+    "resource-pack",
+    "behavior-pack",
+    "cli",
+    "veinry",
+    "esbuild",
+    "typescript"
+  ],
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "build": "bun run build:binary",
+    "build:binary": "bun build ./src/index.ts --compile --outfile vein",
+    "build:npm": "tsc --outDir dist",
+    "prepack": "bun run build:npm",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "chokidar": "^4.0.3",
+    "commander": "^13.1.0",
+    "esbuild": "^0.25.0",
+    "esbuild-wasm": "^0.25.0",
+    "jsonc-parser": "^3.3.1",
+    "ora": "^8.2.0",
+    "picocolors": "^1.1.1",
+    "uuid": "^11.1.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/archiver": "^6.0.3",
+    "@types/bun": "^1.2.0",
+    "@types/node": "^22.13.8",
+    "@types/uuid": "^10.0.0",
+    "@types/ws": "^8.18.0",
+    "typescript": "^5.8.2"
+  }
+}
