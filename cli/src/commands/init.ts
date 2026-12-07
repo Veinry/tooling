@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   generateManifests,
-  addResourcePack,
   createDefaultPackIconBuffer,
 } from "../utils/manifest.js";
+import { addPackCommand } from "./packOps.js";
 import { saveConfig } from "../utils/config.js";
 import { resolveMinecraftDependencies } from "../utils/npm.js";
 import { logger } from "../utils/logger.js";
@@ -51,7 +51,22 @@ export async function initCommand(
   if (fs.existsSync(existingBpManifest) || fs.existsSync(existingRpManifest)) {
     if (fs.existsSync(existingBpManifest) && hasRp && !fs.existsSync(existingRpManifest)) {
       logger.info("Existing Behavior Pack project detected without Resource Pack.");
-      addResourcePack(targetDir, { name: projectName, description: projectDesc });
+      await addPackCommand("rp", targetDir, {
+        name: projectName,
+        desc: projectDesc,
+        empty: isEmpty,
+      });
+      return;
+    }
+    if (fs.existsSync(existingRpManifest) && hasBp && !fs.existsSync(existingBpManifest)) {
+      logger.info("Existing Resource Pack project detected without Behavior Pack.");
+      await addPackCommand("bp", targetDir, {
+        name: projectName,
+        desc: projectDesc,
+        script: options.script,
+        empty: isEmpty,
+        lang: options.lang,
+      });
       return;
     }
     logger.warn("Project is already initialized in this directory.");

@@ -30,6 +30,8 @@ bun run build:npm
 | Command | Description |
 | --- | --- |
 | `vein init [dir]` | Scaffold a new `addon`, `bp`, or `rp` project (`--type`, `--no-script`, `--empty`, `--lang ts\|js`) |
+| `vein add <bp\|rp> [dir]` | Add a behavior pack or resource pack to an existing project and link manifests |
+| `vein remove <bp\|rp> [dir]` | Remove `behavior_pack` or `resource_pack` (alias `rm`, `--purge-scripts`, `--force`) |
 | `vein validate [dir]` | Validate `manifest.json`, cross-pack UUIDs, and all `.json`/`.jsonc` files |
 | `vein build [dir]` | Sync `@minecraft/*` dependencies, bundle scripts via `esbuild`, and validate packs |
 | `vein dev [dir]` | Symlink packs to `com.mojang`, watch for changes, and run encrypted WebSocket `/reload` |

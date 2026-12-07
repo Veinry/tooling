@@ -484,6 +484,27 @@ export function linkPack(sourceDir: string, destDir: string): void {
   fs.symlinkSync(resolvedSource, resolvedDest, symlinkType);
 }
 
+export function unlinkPackIfTargetMatches(sourceDir: string, destDir: string): boolean {
+  const resolvedSource = path.resolve(sourceDir);
+  const resolvedDest = path.resolve(destDir);
+  if (!isSymlink(resolvedDest)) {
+    return false;
+  }
+  try {
+    const currentTarget = path.resolve(
+      path.dirname(resolvedDest),
+      fs.readlinkSync(resolvedDest)
+    );
+    if (currentTarget === resolvedSource) {
+      fs.unlinkSync(resolvedDest);
+      return true;
+    }
+  } catch {
+    // Ignore symlink read/unlink errors
+  }
+  return false;
+}
+
 function isSymlink(filePath: string): boolean {
   try {
     return fs.lstatSync(filePath).isSymbolicLink();

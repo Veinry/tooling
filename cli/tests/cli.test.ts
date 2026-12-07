@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { parseJsonc } from "../src/utils/jsonc.js";
 import { initCommand } from "../src/commands/init.js";
+import { addPackCommand, removePackCommand } from "../src/commands/packOps.js";
 import { buildCommand } from "../src/commands/build.js";
 import { packageCommand } from "../src/commands/package.js";
 import { validateProject } from "../src/commands/validate.js";
@@ -205,5 +206,55 @@ describe("vein CLI", () => {
     linkPack(packSrc, linkDest);
     linkPack(packSrc, linkDest); // idempotent
     expect(fs.lstatSync(linkDest).isSymbolicLink()).toBe(true);
+  });
+
+  it("adds and removes bp/rp packs cleanly while maintaining manifest links and vein.json", async () => {
+    const dir = makeTempDir("add-remove");
+
+    // 1. Start with RP-only project
+    await initCommand(dir, { name: "MorphPack", type: "rp" });
+    expect(fs.existsSync(path.join(dir, "resource_pack", "manifest.json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "behavior_pack"))).toBe(false);
+
+    // 2. Add BP later -> automatically links RP UUID and updates vein.json to addon
+    const addedBp = await addPackCommand("bp", dir, { script: true, lang: "ts" });
+    expect(addedBp).toBe(true);
+    expect(fs.existsSync(path.join(dir, "behavior_pack", "manifest.json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "src", "main.ts"))).toBe(true);
+
+    const bpManifest = JSON.parse(
+      fs.readFileSync(path.join(dir, "behavior_pack", "manifest.json"), "utf-8")
+    );
+    const rpManifest = JSON.parse(
+      fs.readFileSync(path.join(dir, "resource_pack", "manifest.json"), "utf-8")
+    );
+    expect(
+      bpManifest.dependencies.some(
+        (d: { uuid?: string }) => d.uuid?.toLowerCase() === rpManifest.header.uuid.toLowerCase()
+      )
+    ).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "vein.json"), "utf-8")).type).toBe("addon");
+
+    // 3. Remove RP -> unlinks dependency from BP manifest and updates vein.json to bp
+    const removedRp = await removePackCommand("rp", dir);
+    expect(removedRp).toBe(true);
+    expect(fs.existsSync(path.join(dir, "resource_pack"))).toBe(false);
+    const bpAfterRemoveRp = JSON.parse(
+      fs.readFileSync(path.join(dir, "behavior_pack", "manifest.json"), "utf-8")
+    );
+    expect(
+      (bpAfterRemoveRp.dependencies || []).some((d: { uuid?: string }) => Boolean(d.uuid))
+    ).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "vein.json"), "utf-8")).type).toBe("bp");
+
+    // 4. Cannot remove the only remaining pack without --force
+    await expect(removePackCommand("bp", dir)).rejects.toThrow(/only pack/i);
+
+    // 5. Re-add RP, then remove BP with --purge-scripts -> updates vein.json back to rp
+    await addPackCommand("rp", dir);
+    await removePackCommand("bp", dir, { purgeScripts: true });
+    expect(fs.existsSync(path.join(dir, "behavior_pack"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "src"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "vein.json"), "utf-8")).type).toBe("rp");
   });
 });

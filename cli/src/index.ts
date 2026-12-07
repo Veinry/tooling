@@ -2,6 +2,7 @@
 
 import { Command } from "commander";
 import { initCommand } from "./commands/init.js";
+import { addPackCommand, removePackCommand } from "./commands/packOps.js";
 import { validateCommand } from "./commands/validate.js";
 import { buildCommand } from "./commands/build.js";
 import { devCommand } from "./commands/dev.js";
@@ -36,6 +37,38 @@ program
   .action(async (directory, options) => {
     try {
       await initCommand(directory, options);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
+
+program
+  .command("add <target> [directory]")
+  .description("Add a behavior pack (bp) or resource pack (rp) to an existing project")
+  .option("-n, --name <name>", "Pack name")
+  .option("-d, --desc <description>", "Pack description")
+  .option("--no-script", "Add behavior pack without scripting setup")
+  .option("--empty", "Skip starter asset/data subfolders")
+  .option("--lang <lang>", "Script language when adding bp: ts or js", "ts")
+  .action(async (target, directory, options) => {
+    try {
+      await addPackCommand(target, directory, options);
+    } catch (err) {
+      console.error((err as Error).message);
+      process.exit(1);
+    }
+  });
+
+program
+  .command("remove <target> [directory]")
+  .alias("rm")
+  .description("Remove behavior pack (bp) or resource pack (rp) from an existing project")
+  .option("-f, --force", "Allow removing even if it is the only pack in the project")
+  .option("--purge-scripts", "Also remove src/ and tsconfig.json when removing bp")
+  .action(async (target, directory, options) => {
+    try {
+      await removePackCommand(target, directory, options);
     } catch (err) {
       console.error((err as Error).message);
       process.exit(1);
